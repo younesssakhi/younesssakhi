@@ -1,8 +1,8 @@
-# AIRS Gateway Lab
+# Prisma AIRS AI Gateway Lab
 
-A single-page test console for the **Prisma AIRS AI Gateway (on-prem Docker)** from the *Prisma AIRS Workshop 1.0* hands-on guide. It replaces the guide's curl tests with buttons:
+A single-page test console for the **Prisma AIRS AI Gateway (on-prem Docker)** from the *Prisma AIRS Workshop 1.0* hands-on guide. It uses Palo Alto Networks branding (logo, orange and charcoal), with a sidebar that organizes the tests by topic: Get started, Security tests, Performance, Model routing, Tools. Each topic page shows what the test demonstrates, the expected result and where to verify it in Strata Cloud Manager. It replaces the guide's curl tests with buttons:
 
-- **Prompt attack library:** 20 tests in 7 categories (prompt injection, jailbreak, toxic content, DLP, malicious URL, malicious code, benign controls). Each test shows a blocked/flagged/allowed badge and checks the result against the expected outcome.
+- **Security tests:** a full-suite summary page plus one page per topic: prompt injection, jailbreak, toxic content, sensitive data, malicious URL, malicious code and a false-positive check (20 tests). Each test shows a blocked/flagged/allowed badge and checks the result against the expected outcome, and the sidebar shows the score for each topic.
 - **Cache:** simple and semantic modes, showing MISS → HIT and the latency gain.
 - **Model routing:** model comparison, fallback, weighted load balancing, conditional routing on metadata, retries and timeout.
 - **Playground and request log:** send any request, then export the log to JSON.
