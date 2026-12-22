@@ -25,27 +25,32 @@ python3 serve.py          # then open http://localhost:8790
 
 ## Configure cost control in Strata Cloud Manager
 
-Budget and rate limits are set per **workspace** on the **LLM integration** (Americas region). Recommended demo values:
+Limits are set per **workspace**: **AI Security > AI Gateway > Workspace Control > Default Workspace > Budget Allocation**.
 
-1. Go to **AI Security > AI Gateway > Integrations** and open the Google integration you created in guide section 3.1 (its slug is the one you use in the lab).
-2. Select the **Default Workspace** row (the workspace your AI Gateway API key belongs to).
-3. **Budget limit:**
-   - **Budget Type:** `Tokens`. This is easier to show live than USD; the minimum is 100 tokens, or $1 for USD.
-   - **Budget amount:** `2000`. With the lab's default burn test (400 output tokens per request), this triggers HTTP 412 after about 5 requests.
-   - **Reset Period:** `Daily`. The workspace unblocks at 00:00 UTC. Avoid `No Reset` for a demo: it blocks the workspace until you raise the budget.
-4. **Rate limits:**
-   - **Requests Per Minute:** `5`. The lab's burst of 10 requests shows 5 accepted and 5 rejected with HTTP 429.
-   - **Requests Per Day:** `200`.
-5. Save the integration.
-6. In the lab, open **Cost control > Budget limit** and **Rate limit** and enter the same values, so the meters match.
-7. Verify in **AI Gateway > Observability > Logs**: you'll see budget consumption plus the 412 and 429 events.
+**Add Rate Limit** (toggle on)
+- Type **Request**, **Set Rate Limit** `5`, unit **Requests/Minute**. A burst of 10 in the lab shows 5 accepted and 5 rejected with HTTP 429.
+- Type **Token** limits tokens per window instead of calls.
+
+**Add Budget** (toggle on)
+- **Tokens** (or **Cost** for USD).
+- **Token Limit** and **Alert Threshold**: the alert is sent when usage passes the threshold, and requests get HTTP 412 once the limit is reached.
+- **Periodic Reset**: either a periodic reset with **Periodic Reset in Days**, or **No Periodic Reset** with **Set Next Usage Reset At** as a one-off reset time.
+- **Current Usage** (refresh icon) shows the live counter. Show it next to the lab's meter.
+- Click **Update**.
+
+Two ways to run the budget demo:
+
+1. **Live switch (recommended, works with a tiny limit such as 100 tokens):** keep **Add Budget** off during the security, cache and routing demos. Before the budget demo, turn it on with Token Limit `100`, Alert Threshold `50`, click **Update**, then run **Cost control > Budget limit > Start burn test**. The first request passes and the next ones get HTTP 412. Afterwards, turn Add Budget off, or raise the limit.
+2. **Always on:** Token Limit `2000`, Alert Threshold `1000`, Periodic Reset every `1` day. The burn test (400 output tokens per request) reaches 412 after about 5 requests, and the workspace recovers on its own the next day.
+
+Enter the same values on the lab's Budget limit and Rate limit pages so the meters, the alert marker and the reset countdown match.
 
 Tips:
-- The limits apply to the **whole workspace**, so every test in the lab counts against them, and so does anyone else sharing the workspace. Run the security, cache and routing demos first and the budget demo last. Then raise the budget, or wait for the reset.
-- For a demo that doesn't block your main workspace, use a separate workspace with its own API key, if your tenant lets you create one.
-- SCM's token accounting can differ from the token counts the model reports. Treat SCM as the reference and the lab's meter as an estimate.
+- The limits apply to the **whole workspace**, so every test in the lab counts, and so does anyone else sharing the workspace. With 100 tokens and No Periodic Reset, two ordinary requests use up the budget, and everything else then returns HTTP 412.
+- If **Set Next Usage Reset At** is already in the past, it doesn't unblock anything later. Set a future time, or raise the limit.
+- SCM's token accounting can differ from the token counts the model reports. Treat **Current Usage** as the reference and the lab's meter as an estimate.
 - The spend tracker's prices are example values. Replace them with your provider's current prices.
-- Budgets per API key, user or model are configured through the AI Gateway Admin API (see the Budget Limits tab under Policies & Profiles). That is not covered in this lab.
+- Verify in **AI Gateway > Observability > Logs**: you'll see the 412 and 429 events.
 
 ## Notes
 
