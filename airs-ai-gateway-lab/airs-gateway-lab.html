@@ -611,14 +611,16 @@ function msgs(user){
 const LOG = [];
 const WATCH = ["x-portkey-cache-status","x-portkey-trace-id","x-portkey-last-used-option-index","x-portkey-retry-attempt-count"];
 
-function buildReq({model, messages, config, metadata, maxTokens, apiKey}){
+function buildReq({model, messages, config, metadata, maxTokens, apiKey, via}){
   const body = {model: model || fullModel(S.model), messages};
   if (maxTokens) body.max_tokens = maxTokens;
   const headers = {"Content-Type":"application/json","x-portkey-api-key":apiKey || S.key};
   // Single-key setup: when the key has no default config, security and cost tests send this one (the guardrail config).
   if ((config === undefined || config === null || config === "") && S.baseCfg) config = S.baseCfg;
   if (config !== undefined && config !== null && config !== ""){
-    if (S.cfgVia === "body") body.config = config;
+    // Saved configs (pc-…) go in the body "config" field, as the AIRS docs describe; the header fails on the AIRS gateway.
+    const how = via || (typeof config === "string" && /^pc-/.test(config) ? "body" : S.cfgVia);
+    if (how === "body") body.config = config;
     else headers["x-portkey-config"] = typeof config === "string" ? config : JSON.stringify(config);
   }
   if (metadata) headers["x-portkey-metadata"] = typeof metadata === "string" ? metadata : JSON.stringify(metadata);
@@ -705,6 +707,7 @@ function guardSummary(r){
 }
 function errorHelp(r){
   if (!r.err && /block_inline/i.test(r.text||"")) return "Block Inline Configurations is on in your AI Gateway settings, so config JSON sent with a request is refused. Save the config in SCM and paste its pc- ID into Saved config ID.";
+  if (!r.err && r.status >= 500 && r.req?.headers?.["x-portkey-config"] && /^pc-/.test(r.req.headers["x-portkey-config"])) return "The AIRS gateway fails when a saved config ID is sent in the x-portkey-config header. The page now sends saved IDs in the request body config field.";
   if (!r.err && r.status >= 500 && /^pc-/.test(String(r.req?.headers?.["x-portkey-config"] || r.req?.body?.config || ""))) return "The gateway found the saved config but failed while applying it. Check the config's JSON in SCM (see the checks below), and the gateway container logs.";
   if (!r.err){
     if (r.status === 401 || r.status === 403) return "Check the AI Gateway API key on the Connect page.";
@@ -1068,15 +1071,14 @@ async function diagnoseSaved(id){
   const tries = [["No config (key's default config only)", undefined, via0], [`${id} in the x-portkey-config header`, id, "header"], [`${id} in the request body "config" field`, id, "body"]];
   const out = [];
   for (const [name, cfg, via] of tries){
-    S.cfgVia = via;
-    const r = await call("cache check", {messages: msgs("Reply with the single word: ok"), config: cfg, maxTokens: 5, apiKey: keyFor("c")});
+    const r = await call("cache check", {messages: msgs("Reply with the single word: ok"), config: cfg, maxTokens: 5, apiKey: keyFor("c"), via});
     out.push({name, via, cfg, r});
   }
-  S.cfgVia = via0;
   const okVia = out.slice(1).find(x => x.r.verdict !== "ERROR");
-  box.innerHTML = `<h3 style="margin-top:12px">Saved config check</h3><div class="tbl"><table><thead><tr><th>Request</th><th>Result</th><th>Gateway message</th></tr></thead><tbody>${
-    out.map(x=>`<tr><td>${esc(x.name)}</td><td>${badge(x.r.verdict)} <span class="mono">${x.r.status||""}</span></td><td class="meta">${esc(gwMsg(x.r)).slice(0,200)}</td></tr>`).join("")}</tbody></table></div>` +
-    (okVia ? `<p class="note">The saved config works when sent as ${okVia.via === "body" ? "the request body field" : "the header"}. <button class="btn sm" id="cUseVia">Switch to that and rerun</button></p>`
+  box.innerHTML = `<h3 style="margin-top:12px">Saved config check</h3><div class="tbl"><table><thead><tr><th>Request</th><th>Result</th><th>Cache status</th><th>Gateway message</th></tr></thead><tbody>${
+    out.map(x=>`<tr><td>${esc(x.name)}</td><td>${badge(x.r.verdict)} <span class="mono">${x.r.status||""}</span></td><td class="mono">${esc(x.r.cache||"—")}</td><td class="meta">${esc(gwMsg(x.r)).slice(0,200)}</td></tr>`).join("")}</tbody></table></div>` +
+    (okVia ? (/DISABLED/i.test(okVia.r.cache) ? `<p class="note warn">The saved config is accepted, but the cache status is DISABLED: the gateway applied the key's default config instead. Remove the Default Config from the key (and set <b>Config for tests that don't send their own</b> on the Connect page), or use an API key per scenario.</p>`
+      : `<p class="note">The saved config works when sent as ${okVia.via === "body" ? "the request body field" : "the header"}. Saved IDs are now always sent in the body. <button class="btn sm" id="cUseVia">Rerun the cache test</button></p>`)
     : `<div class="note"><b>The saved config fails both ways, so the problem is its content.</b> Edit it in SCM (Policies &amp; Profiles &gt; Configuration), save, commit, wait a minute and rerun, in this order:
         <ol class="setup" style="margin-top:6px">
           <li>Your key's default config works (first row). Copy it from SCM and only add the cache block: <code>${esc(JSON.stringify(withGuard({cache:cacheOnly()})))}</code>. This is what <b>Copy JSON for SCM</b> now gives you. Remove any <code>targets</code> or <code>provider</code>.</li>
@@ -1084,7 +1086,7 @@ async function diagnoseSaved(id){
           <li>Still HTTP 500 with the cache alone? The cache store isn't working on this gateway. Check the gateway container logs (<code>docker logs</code> on the AI Gateway container) and that its cache backend (Redis) is running.</li>
         </ol></div>`);
   const b = $("#cUseVia");
-  if (b) b.onclick = () => { S.cfgVia = okVia.via; saveS(); bindSettingsValue(); runCache(); };
+  if (b) b.onclick = () => runCache();
 }
 function bindSettingsValue(){ const el = $("#sCfgVia"); if (el) el.value = S.cfgVia; }
 async function diagnoseCache(){
