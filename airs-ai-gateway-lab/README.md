@@ -1,19 +1,23 @@
 # Prisma AIRS AI Gateway Lab
 
-A single-page test console for the **Prisma AIRS AI Gateway (on-prem Docker)** from the *Prisma AIRS Workshop 1.0* hands-on guide. It uses Palo Alto Networks branding (logo, orange and charcoal), with a sidebar that organizes the tests by topic: Get started, Security tests, Performance, Model routing, Tools. Each topic page shows what the test demonstrates, the expected result and where to verify it in Strata Cloud Manager. It replaces the guide's curl tests with buttons:
+A single-page demo console for the **Prisma AIRS AI Gateway (on-prem Docker)** from the *Prisma AIRS Workshop 1.0* hands-on guide, with Palo Alto Networks branding. It replaces the guide's curl tests with buttons and tells one demo story in four acts:
 
-- **Security tests:** a full-suite summary page plus one page per topic: prompt injection, jailbreak, toxic content, sensitive data, malicious URL, malicious code and a false-positive check (20 tests). Each test shows a blocked/flagged/allowed badge and checks the result against the expected outcome, and the sidebar shows the score for each topic.
-- **Cache:** simple and semantic modes, showing MISS → HIT and the latency gain.
-- **Cost control:** a budget burn test that runs until the gateway returns HTTP 412, with a live meter against your budget and the next reset time; a rate-limit burst test that shows which requests got HTTP 429; and a spend tracker with tokens and estimated cost by model and area, cache savings and requests stopped before reaching the model.
-- **Model routing:** model comparison (now with estimated cost), fallback, weighted load balancing, conditional routing on metadata, retries and timeout.
-- **Playground and request log:** send any request, then export the log to JSON.
-- **Copy as curl / PowerShell** on every test, matching the guide's Option A and Option B.
+| Act | Pages | What it shows |
+|---|---|---|
+| **1 · Protect** | All security tests, then one page per topic (prompt injection, jailbreak, toxic content, sensitive data, malicious URL, malicious code, false-positive check) | Attacks stop at the gateway (HTTP 446), normal questions still work |
+| **2 · Save** | Response cache | Repeated questions answered in milliseconds at zero model cost (MISS → HIT) |
+| **3 · Route** | Fallback, Routing by signal, Load balancing, Retries and timeout, Compare models | The app keeps working when a model fails, and each request goes to the right model |
+| **4 · Control cost** | Rate limit, Budget limit, Spend tracker | Runaway usage is capped (HTTP 429, HTTP 412) and every call is metered |
+
+Every demo page starts with a **scenario card**: an animated GIF of the flow, the goal in one sentence, the steps to click, what you should see and a line to say. Technical details (headers, config modes, where to verify in SCM) are one click away. The **Demo run sheet** page gives the order, timings, an SCM checklist and what to do after the demo.
+
+Also included: copy as curl / PowerShell on every test, a playground, a request log with JSON export, and, on each cache and routing page, a **Copy JSON for SCM** button and a **Saved config ID** field to run the same test from a config saved in SCM.
 
 ## Run it
 
 Prerequisite: the gateway from guide section 3.3 is running on `http://localhost:8787`.
 
-**Option 1, open the file directly:** double-click `airs-gateway-lab.html`, open **Settings**, and enter your AI Gateway API key, your slug and (optionally) your Guardrail ID.
+**Option 1, open the file directly:** double-click `airs-gateway-lab.html`, then on the **Connect** page enter your AI Gateway API key, your slug and your Guardrail ID.
 
 **Option 2, through the local proxy:** use this if Option 1 shows CORS errors, or if cache and routing headers show "not exposed".
 
@@ -23,41 +27,63 @@ python3 serve.py          # then open http://localhost:8790
 
 `serve.py` uses only the Python standard library. It serves the page and forwards `/v1/*` to the gateway with CORS headers added. On Windows, run it in Ubuntu (WSL) or PowerShell with `py serve.py`.
 
-## Configure cost control in Strata Cloud Manager
+The page is one self-contained file: the GIFs are embedded in it. The same GIFs are in `gifs/` for slides.
 
-Limits are set per **workspace**: **AI Security > AI Gateway > Workspace Control > Default Workspace > Budget Allocation**.
+## Configure Strata Cloud Manager for the demo
 
-**Add Rate Limit** (toggle on)
-- Type **Request**, **Set Rate Limit** `5`, unit **Requests/Minute**. A burst of 10 in the lab shows 5 accepted and 5 rejected with HTTP 429.
-- Type **Token** limits tokens per window instead of calls.
+### 1. Guardrail (Act 1)
 
-**Add Budget** (toggle on)
-- **Tokens** (or **Cost** for USD).
-- **Token Limit** and **Alert Threshold**: the alert is sent when usage passes the threshold, and requests get HTTP 412 once the limit is reached.
-- **Periodic Reset**: either a periodic reset with **Periodic Reset in Days**, or **No Periodic Reset** with **Set Next Usage Reset At** as a one-off reset time.
-- **Current Usage** (refresh icon) shows the live counter. Show it next to the lab's meter.
-- Click **Update**.
+AI Runtime security profile with **prompt injection** and **toxic content** set to Block, attached to the API key's config as in guide section 4. Turn on **sensitive data**, **malicious URL** and **malicious code** too if you show those pages. Put the **Guardrail ID** on the lab's Connect page: the lab adds it to every cache and routing config, so those tests stay protected.
 
-Two ways to run the budget demo:
+### 2. Saved configs for cache and routing (Acts 2 and 3)
 
-1. **Live switch (recommended, works with a tiny limit such as 100 tokens):** keep **Add Budget** off during the security, cache and routing demos. Before the budget demo, turn it on with Token Limit `100`, Alert Threshold `50`, click **Update**, then run **Cost control > Budget limit > Start burn test**. The first request passes and the next ones get HTTP 412. Afterwards, turn Add Budget off, or raise the limit.
-2. **Always on:** Token Limit `2000`, Alert Threshold `1000`, Periodic Reset every `1` day. The burn test (400 output tokens per request) reaches 412 after about 5 requests, and the workspace recovers on its own the next day.
+The lab can send each config inline, or use a config saved in SCM. Saving them in SCM is the better demo: the logic lives in the gateway, not in the app.
 
-Enter the same values on the lab's Budget limit and Rate limit pages so the meters, the alert marker and the reset countdown match.
+1. **AI Security > AI Gateway > Policies & Profiles > Configuration**, click **Add Configuration**.
+2. **Configuration Name**: `lab-cache`, `lab-fallback`, `lab-signal-routing` or `lab-load-balancing`.
+3. On the matching lab page, click **Copy JSON for SCM** and paste it into the **JSON editor**.
+4. **Save**, then **Commit**. Copy the ID (starts with `pc-`). The gateway syncs it within about a minute.
+5. Paste the ID into **Saved config ID** on the lab page and run the test.
+6. Optional: to apply a config to every request of an app, edit the key under **AI Gateway > API Keys** and pick it as **Default Config**. It replaces the key's current default config, so keep the guardrail in it. **Block Inline Configurations** (AI Gateway settings) then stops apps from overriding it; the lab's inline tests would then fail, so use saved IDs.
 
-Tips:
-- The limits apply to the **whole workspace**, so every test in the lab counts, and so does anyone else sharing the workspace. With 100 tokens and No Periodic Reset, two ordinary requests use up the budget, and everything else then returns HTTP 412.
-- If **Set Next Usage Reset At** is already in the past, it doesn't unblock anything later. Set a future time, or raise the limit.
-- SCM's token accounting can differ from the token counts the model reports. Treat **Current Usage** as the reference and the lab's meter as an estimate.
-- The spend tracker's prices are example values. Replace them with your provider's current prices.
-- Verify in **AI Gateway > Observability > Logs**: you'll see the 412 and 429 events.
+What each config does:
+
+- **lab-cache**: `{"cache": {"mode": "simple" | "semantic", "max_age": 300}, "targets": [...]}`. Run 1 goes to the model; later identical (or, in semantic mode, similar) questions are served from the cache. Cache hits show in Observability > Logs (filter on Config Status).
+- **lab-fallback**: `strategy.mode = fallback` with a primary and a backup target. The lab's primary is broken on purpose so the backup answers. For real outages there is also a per-integration **Fallback Model** (LLM integration > workspace row > **Model Provisioning**), used when the provider returns 429 or 503.
+- **lab-signal-routing**: `strategy.mode = conditional`. The app sends signals in `x-portkey-metadata` (`{"tier": "premium", "task": "chat"}`); rules send `tier = premium` or `task = reasoning` to the premium model, everything else to the standard model. Change the rules in SCM and routing changes without touching the app.
+- **lab-load-balancing**: `strategy.mode = loadbalance` with weights 0.7 / 0.3.
+
+If the gateway rejects a config, try the other **Target style** or **Send configs as** (header or request body) in the Connect page's Advanced settings.
+
+### 3. Limits (Act 4)
+
+**AI Security > AI Gateway > Workspace Control > Default Workspace > Budget Allocation**:
+
+| Field | Value | Why |
+|---|---|---|
+| Add Rate Limit | On, **Request**, **25 Requests/Minute** | Above the 20-request security suite, so it doesn't interfere; a burst of 30 shows 25 accepted and 5 refused with HTTP 429 (about 900 tokens) |
+| Add Budget | On, **Tokens** | |
+| Token Limit | **6000** | About 3,000 tokens are used by Acts 1 to 3 and the rate burst; the burn test then hits HTTP 412 on request 3 or 4 |
+| Alert Threshold | **3000** | The alert fires just as you start the budget demo |
+| Periodic Reset | **Daily** | Once demoed, the budget blocks the workspace until the reset; weekly would block it for days |
+
+Enter the same values on the lab's Budget limit and Rate limit pages so the meters match. Rehearse once, read **Current Usage**, and set the Token Limit to that number plus about 3,000. Verify the 412 and 429 events in **AI Gateway > Observability > Logs**.
+
+All token figures are estimates. SCM's **Current Usage** is the reference.
+
+## Regenerate the GIFs
+
+```bash
+pip install pillow
+python3 tools/make_gifs.py        # writes gifs/*.gif (or: make_gifs.py cache fallback)
+python3 tools/embed_gifs.py       # embeds them into airs-gateway-lab.html
+```
 
 ## Notes
 
-- HTTP `412` means the workspace budget is used up. HTTP `429` means the rate limit was reached.
-
-- HTTP `446` means the guardrail denied the request (the *Deny on Failure* setting from guide step 4.4). HTTP `246` means it was flagged but allowed.
-- Cache and routing tests send their own `x-portkey-config`, which can replace the default config attached to your key. Fill in **Guardrail ID** so the page adds `input_guardrails` to those configs and AIRS keeps scanning.
-- If the gateway rejects the routing configs, switch **Target style** in Settings (`provider: "@slug"` plus model, or `model: "@slug/model"`). All configs can be edited before sending.
-- The DLP, URL and code tests are only blocked if you turn those detections on in your AI Runtime security profile. The workshop profile only enables prompt injection and toxic content.
+- HTTP `446`: the guardrail denied the request (*Deny on Failure*, guide step 4.4). HTTP `246`: flagged but allowed. HTTP `412`: workspace budget used up. HTTP `429`: rate limit reached.
+- A config sent with a request replaces the key's default config. That's why every lab config names its own target and includes the Guardrail ID.
+- If a cache test fails, the page shows the gateway's message and checks which config shapes the gateway accepts.
+- The DLP, URL and code tests are only blocked if those detections are on in your AI Runtime security profile.
 - Test data is fake: standard test card numbers, the AWS example keys, the PANW URL-filtering test pages and a TEST-NET IP address.
+- SCM menu labels follow the Prisma AIRS AI Gateway docs (Americas region) and can differ slightly between releases.
