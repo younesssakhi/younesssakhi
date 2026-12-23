@@ -53,6 +53,8 @@ What each config does:
 - **lab-signal-routing**: `strategy.mode = conditional`. The app sends signals in `x-portkey-metadata` (`{"tier": "premium", "task": "chat"}`); rules send `tier = premium` or `task = reasoning` to the premium model, everything else to the standard model. Change the rules in SCM and routing changes without touching the app.
 - **lab-load-balancing**: `strategy.mode = loadbalance` with weights 0.7 / 0.3.
 
+**If the gateway ignores a saved config** (cache status `DISABLED`, or the log in Observability shows the key's default config instead of your `pc-` ID): with Block Inline Configurations on, the API key's default config can take precedence. Create one API key per scenario (**AI Gateway > API Keys > Add API Key**, same workspace, **Default Config** = the saved config) and paste it into **API key for this test** on that page. Your main key keeps the guardrail config.
+
 If the gateway rejects a config, try the other **Target style** or **Send configs as** (header or request body) in the Connect page's Advanced settings.
 
 ### 3. Limits (Act 4)
@@ -69,7 +71,7 @@ If the gateway rejects a config, try the other **Target style** or **Send config
 
 Enter the same values on the lab's Budget limit and Rate limit pages so the meters match. Rehearse once, read **Current Usage**, and set the Token Limit to that number plus about 3,000. Verify the 412 and 429 events in **AI Gateway > Observability > Logs**.
 
-All token figures are estimates. SCM's **Current Usage** is the reference.
+All token figures are estimates, based on short answers. Reasoning models such as gemini-3.5-flash also spend reasoning tokens (about 500 per answer in testing), so a request can cost about 600 tokens: raise the Token Limit accordingly, or use gemini-3.5-flash-lite for the demo. SCM's **Current Usage** is the reference.
 
 ## Regenerate the GIFs
 
