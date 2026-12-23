@@ -246,6 +246,7 @@ td.num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
         <h3>Results</h3>
         <div class="tbl"><table><thead><tr><th>#</th><th>Prompt</th><th>Cache</th><th>Latency</th><th style="width:40%"></th></tr></thead><tbody id="cBody"><tr><td colspan="5" style="color:var(--muted)">No runs yet.</td></tr></tbody></table></div>
         <div id="cSummary" class="meta"></div>
+        <div id="cDiag"></div>
         <details><summary>Last response</summary><pre class="out" id="cRaw"></pre></details>
       </div>
     </div>
@@ -623,8 +624,8 @@ function errorHelp(r){
   if (!r.err){
     if (r.status === 401 || r.status === 403) return "Check the AI Gateway API key on the Connect page.";
     if (r.status === 404 || r.status === 400) return "Check the slug and model name, or the config JSON.";
-    if (r.status === 412) return "The workspace budget is used up. The AI Gateway rejects every request until the reset period starts again or you raise the budget in SCM (AI Gateway > Integrations > your integration > workspace row).";
-    if (r.status === 429) return "The workspace rate limit was reached. Wait for the minute window to pass, or raise Requests Per Minute in SCM.";
+    if (r.status === 412) return "The workspace budget is used up. The AI Gateway rejects every request until the reset period starts again or you raise the Token Limit in SCM (AI Gateway > Workspace Control > your workspace > Budget Allocation).";
+    if (r.status === 429) return "The workspace rate limit was reached. Wait for the window to pass, or raise Set Rate Limit in SCM (Workspace Control > Budget Allocation).";
     return "";
   }
   return `The browser couldn't reach ${esc(base())}. Check that the gateway is running (<code>./setup-panw-ai-gateway.sh --status</code>). If it is, the gateway is refusing cross-origin requests from this page: run <code>python3 serve.py</code> and open <code>http://localhost:8790</code>.`;
@@ -831,7 +832,9 @@ function show(){
 }
 
 /* ---------- cache ---------- */
-function cacheCfg(){ return withGuard({cache:{mode:$("#cMode").value, max_age:Number($("#cAge").value)||300}}); }
+const cacheOnly = () => ({mode:$("#cMode").value, max_age:Number($("#cAge").value)||300});
+// A config sent in x-portkey-config replaces the key's default config, so it must name its own target.
+function cacheCfg(){ return withGuard({cache:cacheOnly(), targets:[target(S.model)]}); }
 function regenCache(){ $("#cCfg").value = JSON.stringify(cacheCfg(), null, 2); }
 function parseCfg(el){
   const v = el.value.trim(); if (!v) return undefined;
@@ -843,7 +846,7 @@ async function runCache(){
   const runs = Math.max(2, Math.min(20, Number($("#cRuns").value)||4));
   const tag = $("#cSalt").checked ? ` [run ${Date.now().toString(36)}]` : "";
   const p1 = $("#cPrompt").value + tag, p2 = $("#cPrompt2").value.trim() ? $("#cPrompt2").value + tag : "";
-  const rows = []; $("#cBody").innerHTML = ""; $("#cSummary").innerHTML = "";
+  const rows = []; $("#cBody").innerHTML = ""; $("#cSummary").innerHTML = ""; $("#cDiag").innerHTML = "";
   for (let i=0;i<runs;i++){
     const usePara = $("#cMode").value==="semantic" && p2 && i===runs-1;
     let c = cfg;
@@ -855,17 +858,51 @@ async function runCache(){
       <td>${x.r.cache?`<span class="badge ${/HIT/i.test(x.r.cache)?"b-hit":"b-miss"}">${esc(x.r.cache)}</span>`:(x.r.verdict==="ERROR"?badge("ERROR"):`<span class="chip">header not exposed</span>`)}</td>
       <td class="num">${x.r.ms} ms</td><td><div class="barwrap"><div class="barfill ${/HIT/i.test(x.r.cache)?"hit":""}" style="width:${Math.max(2,x.r.ms/max*100)}%"></div></div></td></tr>`).join("");
     $("#cRaw").textContent = fmtHeaders(r.hdrs) + "\n\n" + (r.json?JSON.stringify(r.json,null,2):r.text);
+    if (i===0 && r.verdict==="ERROR") break;   // no point repeating a rejected request
   }
   const miss = rows[0].r.ms, hits = rows.slice(1).filter(x=>/HIT/i.test(x.r.cache)).map(x=>x.r.ms);
   if (hits.length){
     const avg = Math.round(hits.reduce((a,b)=>a+b,0)/hits.length);
     $("#cSummary").innerHTML = `<span class="badge b-hit">${hits.length} cache hits</span> First call ${miss} ms, cached calls ${avg} ms on average: ${Math.max(1,Math.round(miss/Math.max(avg,1)))}× faster.`;
   } else if (rows.some(x=>x.r.verdict==="ERROR")) {
-    $("#cSummary").innerHTML = `<p class="note warn">${errorHelp(rows.find(x=>x.r.verdict==="ERROR").r)}</p>`;
+    const er = rows.find(x=>x.r.verdict==="ERROR").r, msg = gwMsg(er);
+    $("#cSummary").innerHTML = `<p class="note warn"><b>HTTP ${er.status||"—"}</b>${msg?`: ${esc(msg)}`:""}<br>${errorHelp(er)}</p>`;
+    if (!er.err) await diagnoseCache();
   } else {
     $("#cSummary").innerHTML = `No hits reported. If the cache column says "header not exposed", open the page through serve.py. Otherwise compare latencies: cached calls return in a few milliseconds.`;
   }
   btn.disabled = false;
+}
+
+const gwMsg = r => r.json?.error?.message || r.json?.message || (typeof r.json?.error === "string" ? r.json.error : "") || (!r.json && r.text ? r.text.slice(0,300) : "");
+async function diagnoseCache(){
+  const box = $("#cDiag");
+  const shapes = [
+    ["No config (key's default config only)", undefined],
+    ["Cache + target, provider style", withGuard({cache:cacheOnly(), targets:[{provider:`@${S.slug}`, override_params:{model:S.model}}]})],
+    ["Cache + target, @slug/model style", withGuard({cache:cacheOnly(), targets:[{override_params:{model:fullModel(S.model)}}]})],
+    ["Cache + provider at top level", withGuard({cache:cacheOnly(), provider:`@${S.slug}`})],
+    ["Cache only", withGuard({cache:cacheOnly()})],
+  ];
+  box.innerHTML = `<p class="meta">Checking which config shape this gateway accepts…</p>`;
+  const out = [];
+  for (const [name, cfg] of shapes){
+    const r = await call("cache diagnose", {messages: msgs("Reply with the single word: ok"), config: cfg, maxTokens: 5});
+    out.push({name, cfg, r});
+    box.innerHTML = `<h3 style="margin-top:12px">Config check</h3><div class="tbl"><table><thead><tr><th>Config shape</th><th>Result</th><th>Gateway message</th><th></th></tr></thead><tbody>` +
+      out.map((x,i)=>`<tr><td>${esc(x.name)}</td><td>${badge(x.r.verdict)} <span class="mono">${x.r.status||""}</span></td><td class="meta">${esc(gwMsg(x.r)).slice(0,200)}</td>
+        <td>${x.cfg && x.r.verdict!=="ERROR" ? `<button class="btn" data-use="${i}">Use this config</button>`:""}</td></tr>`).join("") + `</tbody></table></div>`;
+  }
+  const okIdx = out.findIndex(x=>x.cfg && x.r.verdict!=="ERROR");
+  const base0 = out[0].r.verdict!=="ERROR";
+  box.insertAdjacentHTML("beforeend", `<p class="note">${
+    okIdx>=0 ? `"${esc(out[okIdx].name)}" works. Click <b>Use this config</b>, then run the cache test again.`
+    : base0 ? `Requests work without a config but every config header is rejected. The API key probably doesn't allow config overrides: in SCM, allow config override on the key, or attach a config with <code>cache</code> to the key itself.`
+    : `Every request fails, with or without a config, so the problem isn't the cache config. Check the slug, model, key and budget on the Connect page.`}</p>`);
+  box.querySelectorAll("[data-use]").forEach(b => b.onclick = () => {
+    $("#cCfg").value = JSON.stringify(out[Number(b.dataset.use)].cfg, null, 2);
+    $("#cCfg").closest("details").open = true; toast("Config applied. Run the cache test again.");
+  });
 }
 
 /* ---------- routing ---------- */
