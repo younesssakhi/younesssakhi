@@ -55,6 +55,8 @@ What each config does:
 
 **If the gateway ignores a saved config** (cache status `DISABLED`, or the log in Observability shows the key's default config instead of your `pc-` ID): with Block Inline Configurations on, the API key's default config can take precedence. Create one API key per scenario (**AI Gateway > API Keys > Add API Key**, same workspace, **Default Config** = the saved config) and paste it into **API key for this test** on that page. Your main key keeps the guardrail config.
 
+**One API key for everything:** turn off **Block Inline Configurations** (AI Gateway settings) and rerun with the saved `pc-` IDs. If the log still shows the key's default config, remove the **Default Config** from the key and put the guardrail config's `pc-` ID in **Config for tests that don't send their own** (Connect > Advanced settings): security and cost tests then send it, and cache and routing tests send their own.
+
 If the gateway rejects a config, try the other **Target style** or **Send configs as** (header or request body) in the Connect page's Advanced settings.
 
 ### 3. Limits (Act 4)
