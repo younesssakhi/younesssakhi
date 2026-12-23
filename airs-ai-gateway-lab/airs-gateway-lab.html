@@ -574,6 +574,7 @@ function loadS(){
   if (!["minute","hour","day"].includes(S.rUnit)) S.rUnit = "minute";
   for (const k of ["pcC","pcRf","pcRl","pcRd","guard"]) if (!S[k]) S[k] = DEF[k];   // demo tenant defaults
   if (S.slug === "runtime-in-abox") S.slug = DEF.slug;
+  if (!S.viaFix1){ S.cfgVia = "header"; S.viaFix1 = true; }   // the AIRS gateway ignores the body "config" field
   if (/gemini-2\.5-flash$/.test(S.models)) S.models = DEF.models;
 }
 function saveS(){ try{ localStorage.setItem("airsLab", JSON.stringify(S)); }catch(e){} }
@@ -622,7 +623,7 @@ function buildReq({model, messages, config, metadata, maxTokens, apiKey, via}){
   if ((config === undefined || config === null || config === "") && S.baseCfg) config = S.baseCfg;
   if (config !== undefined && config !== null && config !== ""){
     // Saved configs (pc-…) go in the body "config" field, as the AIRS docs describe; the header fails on the AIRS gateway.
-    const how = via || (typeof config === "string" && /^pc-/.test(config) ? "body" : S.cfgVia);
+    const how = via || S.cfgVia;
     if (how === "body") body.config = config;
     else headers["x-portkey-config"] = typeof config === "string" ? config : JSON.stringify(config);
   }
@@ -710,7 +711,7 @@ function guardSummary(r){
 }
 function errorHelp(r){
   if (!r.err && /block_inline/i.test(r.text||"")) return "Block Inline Configurations is on in your AI Gateway settings, so config JSON sent with a request is refused. Save the config in SCM and paste its pc- ID into Saved config ID.";
-  if (!r.err && r.status >= 500 && r.req?.headers?.["x-portkey-config"] && /^pc-/.test(r.req.headers["x-portkey-config"])) return "The AIRS gateway fails when a saved config ID is sent in the x-portkey-config header. The page now sends saved IDs in the request body config field.";
+  if (!r.err && r.status >= 500 && r.req?.headers?.["x-portkey-config"] && /^pc-/.test(r.req.headers["x-portkey-config"])) return "The gateway failed while loading this saved config. Check that the pc- ID exists in the same workspace as your API key and was committed. If it keeps failing, use a key per scenario: create an API key whose Config is this saved config and paste it into API key for this test (this always works, because the gateway applies a key's own config).";
   if (!r.err && r.status >= 500 && /^pc-/.test(String(r.req?.headers?.["x-portkey-config"] || r.req?.body?.config || ""))) return "The gateway found the saved config but failed while applying it. Check the config's JSON in SCM (see the checks below), and the gateway container logs.";
   if (!r.err){
     if (r.status === 401 || r.status === 403) return "Check the AI Gateway API key on the Connect page.";
@@ -1056,9 +1057,9 @@ async function runCache(){
   } else if (rows.every(x => /DISABLED/i.test(x.r.cache))) {
     $("#cSummary").innerHTML = `<div class="note warn"><b>The gateway ignored the cache config.</b> Every run reports <code>x-portkey-cache-status: DISABLED</code>, so the config it applied has no cache block. In SCM, open the request in <b>Observability &gt; Logs</b> and look at <b>Config</b>: if it shows your API key's default config instead of ${cfg ? `<code>${esc(typeof cfg === "string" ? cfg : "the cache config")}</code>` : "the cache config"}, the key's default config takes precedence over configs sent with a request. Fix it one of these ways:
       <ol class="setup" style="margin-top:6px">
-        <li><b>Try the other transport first:</b> <button class="btn sm" id="cTryVia">Rerun with configs sent as ${S.cfgVia === "body" ? "a header" : "the request body field"}</button></li>
-        <li><b>Use a key per scenario (recommended):</b> in SCM, <b>AI Gateway &gt; API Keys &gt; Add API Key</b>, same workspace, <b>Default Config</b> = <code>${esc(typeof cfg === "string" ? cfg : "your saved cache config")}</code>. Paste that key into <b>API key for this test</b> above. Your main key keeps the guardrail config for the other tests.</li>
+        <li><b>Use a key per scenario (recommended, always works):</b> in SCM, <b>AI Gateway &gt; API Keys &gt; Add API Key</b>, same workspace, <b>Config</b> = <code>${esc(typeof cfg === "string" ? cfg : "your saved cache config")}</code>. Paste that key into <b>API key for this test</b> above. Your main key keeps the guardrail config for the other tests.</li>
         <li><b>Or add the cache block to the key's default config</b> in Policies &amp; Profiles &gt; Configuration. Simplest, but every test that uses the key is then cached.</li>
+        <li><b>Check the transport:</b> the page sends saved IDs as ${S.cfgVia === "body" ? "the request body field" : "the <code>x-portkey-config</code> header"}. The AIRS gateway ignores the body field. <button class="btn sm" id="cTryVia">Rerun with ${S.cfgVia === "body" ? "the header" : "the body field"}</button></li>
       </ol></div>`;
     const b = $("#cTryVia"); if (b) b.onclick = () => { S.cfgVia = S.cfgVia === "body" ? "header" : "body"; saveS(); bindSettingsValue(); runCache(); };
   } else {
@@ -1081,7 +1082,7 @@ async function diagnoseSaved(id){
   box.innerHTML = `<h3 style="margin-top:12px">Saved config check</h3><div class="tbl"><table><thead><tr><th>Request</th><th>Result</th><th>Cache status</th><th>Gateway message</th></tr></thead><tbody>${
     out.map(x=>`<tr><td>${esc(x.name)}</td><td>${badge(x.r.verdict)} <span class="mono">${x.r.status||""}</span></td><td class="mono">${esc(x.r.cache||"—")}</td><td class="meta">${esc(gwMsg(x.r)).slice(0,200)}</td></tr>`).join("")}</tbody></table></div>` +
     (okVia ? (/DISABLED/i.test(okVia.r.cache) ? `<p class="note warn">The saved config is accepted, but the cache status is DISABLED: the gateway applied the key's default config instead. Remove the Default Config from the key (and set <b>Config for tests that don't send their own</b> on the Connect page), or use an API key per scenario.</p>`
-      : `<p class="note">The saved config works when sent as ${okVia.via === "body" ? "the request body field" : "the header"}. Saved IDs are now always sent in the body. <button class="btn sm" id="cUseVia">Rerun the cache test</button></p>`)
+      : `<p class="note">The saved config works when sent as ${okVia.via === "body" ? "the request body field" : "the header"}. <button class="btn sm" id="cUseVia">Rerun the cache test</button></p>`)
     : `<div class="note"><b>The saved config fails both ways, so the problem is its content.</b> Edit it in SCM (Policies &amp; Profiles &gt; Configuration), save, commit, wait a minute and rerun, in this order:
         <ol class="setup" style="margin-top:6px">
           <li>Your key's default config works (first row). Copy it from SCM and only add the cache block: <code>${esc(JSON.stringify(withGuard({cache:cacheOnly()})))}</code>. This is what <b>Copy JSON for SCM</b> now gives you. Remove any <code>targets</code> or <code>provider</code>.</li>
@@ -1151,16 +1152,19 @@ const rdMeta = () => ({tier: $("#rdTier").value, task: $("#rdTask").value});
 const rdExpect = mt => (mt.tier === "premium" || mt.task === "reasoning") ? m(1) : m(0);
 async function runSignals(combos){
   const btn = $("#rdAll"); btn.disabled = true; $("#rdOut").innerHTML = "";
-  const rows = [];
+  const rows = []; let miss = 0, onlyReq = true;
   for (const mt of combos){
     let o; try{ o = routeReq("rd", mt); }catch(e){ break; }
     const r = await call(`signal routing: ${mt.tier}/${mt.task}`, o);
     const exp = rdExpect(mt), got = bareModel(r.servedModel);
     rows.push(`<tr><td>${esc(mt.tier)}</td><td>${esc(mt.task)}</td><td class="mono">${esc(exp)}</td><td class="mono">${esc(got || "—")}</td><td>${badge(r.verdict)} <span class="mono">${r.status||""}</span></td>
-      <td>${r.verdict==="ERROR" ? "—" : got ? (got.startsWith(exp) ? '<span class="badge b-allow">yes</span>' : '<span class="badge b-flag">no</span>') : '<span class="chip">model not returned</span>'}</td></tr>`);
+      <td>${r.verdict==="ERROR" ? "—" : got ? (got === bareModel(exp) ? '<span class="badge b-allow">yes</span>' : '<span class="badge b-flag">no</span>') : '<span class="chip">model not returned</span>'}</td></tr>`);
     $("#rdBody").innerHTML = rows.join("");
     if (r.verdict === "ERROR"){ renderResult($("#rdOut"), r); break; }
+    if (got && got !== bareModel(exp)) miss++;
+    if (got && got !== bareModel(S.model)) onlyReq = false;
   }
+  if (miss && onlyReq) $("#rdOut").innerHTML = `<p class="note warn"><b>The routing config was not applied.</b> Every answer came from ${esc(S.model)}, the model the page asks for. In SCM, <b>Observability &gt; Logs</b> shows the config of each request: if it's empty or another config, the gateway didn't use <code>${esc(typeof cfgFor("rd") === "string" ? cfgFor("rd") : "this config")}</code>. Fix: create an API key whose <b>Config</b> is this saved config and paste it into <b>API key for this test</b>.</p>`;
   btn.disabled = false;
 }
 

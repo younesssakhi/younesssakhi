@@ -57,7 +57,7 @@ What each config does:
 
 **One API key for everything:** turn off **Block Inline Configurations** (AI Gateway settings) and rerun with the saved `pc-` IDs. If the log still shows the key's default config, remove the **Default Config** from the key and put the guardrail config's `pc-` ID in **Config for tests that don't send their own** (Connect > Advanced settings): security and cost tests then send it, and cache and routing tests send their own.
 
-Saved config IDs (`pc-…`) are always sent in the request body `config` field, as the AIRS docs describe: the AIRS gateway returns HTTP 500 when a `pc-` ID is sent in the `x-portkey-config` header.
+Saved config IDs (`pc-…`) are sent in the `x-portkey-config` header. The AIRS gateway ignores a `config` field in the request body. The most reliable setup is one API key per scenario whose **Config** is that scenario's saved config: the gateway always applies a key's own config.
 
 If the gateway rejects a config, try the other **Target style** or **Send configs as** (header or request body) in the Connect page's Advanced settings.
 
