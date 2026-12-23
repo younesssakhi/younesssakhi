@@ -48,7 +48,7 @@ The lab can send each config inline, or use a config saved in SCM. Saving them i
 
 What each config does:
 
-- **lab-cache**: `{"cache": {"mode": "simple" | "semantic", "max_age": 300}, "targets": [...]}`. Run 1 goes to the model; later identical (or, in semantic mode, similar) questions are served from the cache. Cache hits show in Observability > Logs (filter on Config Status).
+- **lab-cache**: your key's default config plus a cache block, for example `{"cache": {"mode": "simple", "max_age": 300}, "input_guardrails": ["pg-..."]}`. No targets: the model comes from each request. Run 1 goes to the model; later identical (or, in semantic mode, similar) questions are served from the cache. Cache hits show in Observability > Logs (filter on Config Status).
 - **lab-fallback**: `strategy.mode = fallback` with a primary and a backup target. The lab's primary is broken on purpose so the backup answers. For real outages there is also a per-integration **Fallback Model** (LLM integration > workspace row > **Model Provisioning**), used when the provider returns 429 or 503.
 - **lab-signal-routing**: `strategy.mode = conditional`. The app sends signals in `x-portkey-metadata` (`{"tier": "premium", "task": "chat"}`); rules send `tier = premium` or `task = reasoning` to the premium model, everything else to the standard model. Change the rules in SCM and routing changes without touching the app.
 - **lab-load-balancing**: `strategy.mode = loadbalance` with weights 0.7 / 0.3.
@@ -83,7 +83,7 @@ python3 tools/embed_gifs.py       # embeds them into airs-gateway-lab.html
 
 - HTTP `446`: the guardrail denied the request (*Deny on Failure*, guide step 4.4). HTTP `246`: flagged but allowed. HTTP `412`: workspace budget used up. HTTP `429`: rate limit reached.
 - A config sent with a request replaces the key's default config. That's why every lab config names its own target and includes the Guardrail ID.
-- If a cache test fails, the page shows the gateway's message and checks which config shapes the gateway accepts.
+- If a cache test fails, the page shows the gateway's message. With a saved `pc-` ID it tries the ID as a header and as a body field and lists what to change in SCM. With Block Inline Configurations on, a banner says so and only saved IDs work.
 - The DLP, URL and code tests are only blocked if those detections are on in your AI Runtime security profile.
 - Test data is fake: standard test card numbers, the AWS example keys, the PANW URL-filtering test pages and a TEST-NET IP address.
 - SCM menu labels follow the Prisma AIRS AI Gateway docs (Americas region) and can differ slightly between releases.

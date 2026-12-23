@@ -170,6 +170,7 @@ details.tech>summary{margin-bottom:8px}
 <div class="shell">
   <aside class="side" id="side" aria-label="Test topics"></aside>
   <main id="main">
+  <p class="note warn" id="inlineBanner" hidden><b>Your gateway blocks inline configs</b> (Block Inline Configurations is on). Tests that send config JSON with the request get HTTP 400. For the cache and routing pages, save each config in SCM (<b>Copy JSON for SCM</b>, then Policies &amp; Profiles &gt; Configuration) and paste its <code>pc-</code> ID into <b>Saved config ID</b>.</p>
 
   <!-- GUIDE -->
   <section class="topic" data-topic="guide" hidden>
@@ -633,6 +634,8 @@ async function call(label, opts){
   res.servedModel = json?.model || "";
   res.cache = hdrs["x-portkey-cache-status"] || "";
   res.cost = costOf(res);
+  if (/block_inline/i.test(text)){ S.blockInline = true; saveS(); }
+  if ($("#inlineBanner")) $("#inlineBanner").hidden = !S.blockInline;
   LOG.unshift(res); renderLog(); renderSpend();
   return res;
 }
@@ -692,6 +695,8 @@ function guardSummary(r){
   }).join(" ");
 }
 function errorHelp(r){
+  if (!r.err && /block_inline/i.test(r.text||"")) return "Block Inline Configurations is on in your AI Gateway settings, so config JSON sent with a request is refused. Save the config in SCM and paste its pc- ID into Saved config ID.";
+  if (!r.err && r.status >= 500 && /^pc-/.test(String(r.req?.headers?.["x-portkey-config"] || r.req?.body?.config || ""))) return "The gateway found the saved config but failed while applying it. Check the config's JSON in SCM (see the checks below), and the gateway container logs.";
   if (!r.err){
     if (r.status === 401 || r.status === 403) return "Check the AI Gateway API key on the Connect page.";
     if (r.status === 404 || r.status === 400) return "Check the slug and model name, or the config JSON.";
@@ -928,7 +933,7 @@ const SCEN = {
     see:"Tokens and cost by model and by demo area.", say:"Every call is metered in one place, whatever the model."},
 };
 const SCM_CFG = {
-  c:  {name:"lab-cache", extra:"Cache hits then show in Observability &gt; Logs (filter on Config Status)."},
+  c:  {name:"lab-cache", extra:"The cache config has the same shape as your key's default config (the guardrail) plus a <code>cache</code> block. The model comes from each request, so no targets are needed. Cache hits show in Observability &gt; Logs (filter on Config Status)."},
   rf: {name:"lab-fallback", extra:"Simpler alternative for real outages: in the LLM integration, open <b>Model Provisioning</b> on the workspace row and pick a <b>Fallback Model</b>. It applies when the provider returns 429 or 503, not when a model name is wrong, so this page's broken-target test won't trigger it."},
   rd: {name:"lab-signal-routing", extra:"The app only sends the signals in <code>x-portkey-metadata</code>, for example <code>{\"tier\":\"premium\",\"task\":\"chat\"}</code>. Change the rules in SCM and the routing changes without touching the app."},
   rl: {name:"lab-load-balancing", extra:""},
@@ -990,8 +995,8 @@ function show(){
 
 /* ---------- cache ---------- */
 const cacheOnly = () => ({mode:$("#cMode").value, max_age:Number($("#cAge").value)||300});
-// A config sent in x-portkey-config replaces the key's default config, so it must name its own target.
-function cacheCfg(){ return withGuard({cache:cacheOnly(), targets:[target(S.model)]}); }
+// Same shape as the key's default config (guardrail only) plus the cache block. The model comes from the request body.
+function cacheCfg(){ return withGuard({cache:cacheOnly()}); }
 function regenCache(){ $("#cCfg").value = JSON.stringify(cacheCfg(), null, 2); }
 // A saved SCM config ID (pc-…) wins over the inline JSON.
 function cfgFor(k){ const id = ($("#"+k+"Pc")?.value || "").trim(); return id || parseCfg($("#"+k+"Cfg")); }
@@ -1026,7 +1031,11 @@ async function runCache(){
   } else if (rows.some(x=>x.r.verdict==="ERROR")) {
     const er = rows.find(x=>x.r.verdict==="ERROR").r, msg = gwMsg(er);
     $("#cSummary").innerHTML = `<p class="note warn"><b>HTTP ${er.status||"—"}</b>${msg?`: ${esc(msg)}`:""}<br>${errorHelp(er)}</p>`;
-    if (!er.err) await diagnoseCache();
+    if (!er.err){
+      if (typeof cfg === "string" && /^pc-/.test(cfg)) await diagnoseSaved(cfg);
+      else if (/block_inline/i.test(er.text||"")) $("#cDiag").innerHTML = `<p class="note">Inline configs are blocked on this gateway, so the page can't try other config shapes. Save the config in SCM and use its pc- ID (steps below).</p>`;
+      else await diagnoseCache();
+    }
   } else {
     $("#cSummary").innerHTML = `No hits reported. If the cache column says "header not exposed", open the page through serve.py. Otherwise compare latencies: cached calls return in a few milliseconds.`;
   }
@@ -1034,6 +1043,31 @@ async function runCache(){
 }
 
 const gwMsg = r => r.json?.error?.message || r.json?.message || (typeof r.json?.error === "string" ? r.json.error : "") || (!r.json && r.text ? r.text.slice(0,300) : "");
+async function diagnoseSaved(id){
+  const box = $("#cDiag"), via0 = S.cfgVia;
+  box.innerHTML = `<p class="meta">Checking the saved config ${esc(id)}…</p>`;
+  const tries = [["No config (key's default config only)", undefined, via0], [`${id} in the x-portkey-config header`, id, "header"], [`${id} in the request body "config" field`, id, "body"]];
+  const out = [];
+  for (const [name, cfg, via] of tries){
+    S.cfgVia = via;
+    const r = await call("cache check", {messages: msgs("Reply with the single word: ok"), config: cfg, maxTokens: 5});
+    out.push({name, via, cfg, r});
+  }
+  S.cfgVia = via0;
+  const okVia = out.slice(1).find(x => x.r.verdict !== "ERROR");
+  box.innerHTML = `<h3 style="margin-top:12px">Saved config check</h3><div class="tbl"><table><thead><tr><th>Request</th><th>Result</th><th>Gateway message</th></tr></thead><tbody>${
+    out.map(x=>`<tr><td>${esc(x.name)}</td><td>${badge(x.r.verdict)} <span class="mono">${x.r.status||""}</span></td><td class="meta">${esc(gwMsg(x.r)).slice(0,200)}</td></tr>`).join("")}</tbody></table></div>` +
+    (okVia ? `<p class="note">The saved config works when sent as ${okVia.via === "body" ? "the request body field" : "the header"}. <button class="btn sm" id="cUseVia">Switch to that and rerun</button></p>`
+    : `<div class="note"><b>The saved config fails both ways, so the problem is its content.</b> Edit it in SCM (Policies &amp; Profiles &gt; Configuration), save, commit, wait a minute and rerun, in this order:
+        <ol class="setup" style="margin-top:6px">
+          <li>Your key's default config works (first row). Copy it from SCM and only add the cache block: <code>${esc(JSON.stringify(withGuard({cache:cacheOnly()})))}</code>. This is what <b>Copy JSON for SCM</b> now gives you. Remove any <code>targets</code> or <code>provider</code>.</li>
+          <li>Still HTTP 500? Try the cache block alone, <code>${esc(JSON.stringify({cache:cacheOnly()}))}</code>, to rule out the guardrail part. (Test only: requests then aren't scanned.)</li>
+          <li>Still HTTP 500 with the cache alone? The cache store isn't working on this gateway. Check the gateway container logs (<code>docker logs</code> on the AI Gateway container) and that its cache backend (Redis) is running.</li>
+        </ol></div>`);
+  const b = $("#cUseVia");
+  if (b) b.onclick = () => { S.cfgVia = okVia.via; saveS(); bindSettingsValue(); runCache(); };
+}
+function bindSettingsValue(){ const el = $("#sCfgVia"); if (el) el.value = S.cfgVia; }
 async function diagnoseCache(){
   const box = $("#cDiag");
   const shapes = [
@@ -1342,6 +1376,7 @@ function init(){
   loadS(); renderAttackTopics(); renderScenarios(); renderNav(); bindSettings(); regenAll(); refreshScores();
   $("#pMsgs").value = JSON.stringify(msgs("Say hello from Gemini via the Prisma AIRS AI Gateway"), null, 2);
   window.addEventListener("hashchange", show); show();
+  $("#inlineBanner").hidden = !S.blockInline;
   $("#hBtn").onclick = health; $("#hBtn2").onclick = health;
   $("#runAll").onclick = e => runList(allTests().map(a=>a.id), e.currentTarget);
   $("#resetAtk").onclick = () => { for (const k in ATK_RES) delete ATK_RES[k]; $$(".test .res").forEach(x=>x.innerHTML=""); refreshScores(); };
