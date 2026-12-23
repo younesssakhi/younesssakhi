@@ -645,7 +645,7 @@ async function call(label, opts){
   const res = {label, req, status, ms, hdrs, text, json, err, traceId: hdrs["x-portkey-trace-id"] || traceId, at:new Date()};
   res.verdict = verdict(res);
   res.answer = json?.choices?.[0]?.message?.content ?? "";
-  res.servedModel = json?.model || "";
+  res.servedModel = json?.model || json?.modelVersion || "";
   res.cache = hdrs["x-portkey-cache-status"] || "";
   res.cost = costOf(res);
   if (/block_inline/i.test(text)){ S.blockInline = true; saveS(); }
@@ -1184,13 +1184,25 @@ async function runLB(){
   let o; try{ o = routeReq("rl"); }catch(e){ btn.disabled=false; return; }
   const n = Math.max(2, Math.min(50, Number($("#rlN").value)||10));
   const counts = {}; let errs = 0, last;
+  const NOMODEL = "model not reported", others = {};
   for (let i=0;i<n;i++){
     const r = await call(`load balancing ${i+1}`, o); last = r;
-    if (r.verdict==="ERROR") errs++; else { const k = r.servedModel || ("option "+(r.hdrs["x-portkey-last-used-option-index"]??"?")); counts[k]=(counts[k]||0)+1; }
-    const tot = Object.values(counts).reduce((a,b)=>a+b,0) || 1;
-    $("#rlOut").innerHTML = `<div class="tbl"><table><thead><tr><th>Answered by</th><th class="num">Count</th><th class="num">Share</th><th style="width:45%"></th></tr></thead><tbody>${
-      Object.entries(counts).map(([k,v])=>`<tr><td class="mono">${esc(k)}</td><td class="num">${v}</td><td class="num">${Math.round(v/tot*100)}%</td><td><div class="barwrap"><div class="barfill" style="width:${v/tot*100}%"></div></div></td></tr>`).join("")
-    }</tbody></table></div><div class="meta">${i+1} / ${n} sent${errs?` · ${errs} errors`:""}</div>`;
+    if (r.verdict==="ERROR") errs++;
+    else if (!(r.status >= 200 && r.status < 300)) others[r.verdict] = (others[r.verdict]||0) + 1;
+    else {
+      const k = r.servedModel || NOMODEL, u = r.json?.usage || {};
+      const c = counts[k] || (counts[k] = {n:0, out:0, think:0});
+      c.n++; c.out += u.completion_tokens || 0; c.think += u.completion_tokens_details?.reasoning_tokens || 0;
+    }
+    const tot = Object.values(counts).reduce((a,c)=>a+c.n,0) || 1;
+    $("#rlOut").innerHTML = `<div class="tbl"><table><thead><tr><th>Answered by</th><th class="num">Count</th><th class="num">Share</th><th class="num">Avg output tokens</th><th class="num">Avg reasoning</th><th style="width:30%"></th></tr></thead><tbody>${
+      Object.entries(counts).map(([k,c])=>`<tr><td class="mono">${esc(k)}</td><td class="num">${c.n}</td><td class="num">${Math.round(c.n/tot*100)}%</td><td class="num">${Math.round(c.out/c.n)}</td><td class="num">${Math.round(c.think/c.n)}</td><td><div class="barwrap"><div class="barfill" style="width:${c.n/tot*100}%"></div></div></td></tr>`).join("")
+    }</tbody></table></div><div class="meta">${i+1} / ${n} sent${errs?` · ${errs} errors`:""}${
+      Object.entries(others).map(([v,c])=>` · ${c} ${esc(v.toLowerCase())} (not counted)`).join("")}</div>${
+      others["RATE LIMITED"] ? `<p class="note">Some requests hit the rate limit (${esc(S.rpm)}/min). Wait a minute, or send fewer requests.</p>` : ""}${
+      i+1===n && Object.keys(counts).length===1 && bareModel(Object.keys(counts)[0])===bareModel(S.model) && tot>=5 ? `<p class="note warn">Every answer came from ${esc(S.model)}, the model the page asks for: the load balancing config was not applied. The gateway uses your API key's <b>Default Config</b> instead of the config sent with the request. Remove the Default Config from the key in AI Gateway > API Keys and put it in <b>Config for tests that don't send their own</b> on the Connect page, or enter an API key for this test that has no default config.</p>` : ""}${
+      counts[NOMODEL] ? `<p class="note">For some answers the gateway didn't return a model name. Compare their token counts with the named rows: the premium model (reasoning) uses far more output tokens. The gateway log in SCM shows the model for each trace.</p>` : ""}${
+      i+1===n ? `<p class="note">Weights are a probability per request, not an exact split: with 20 requests at 70/30, anything from about 55/45 to 85/15 is normal. Send 50 for a closer split.</p>` : ""}`;
   }
   if (errs === n) renderResult($("#rlOut"), last);
   btn.disabled = false;
